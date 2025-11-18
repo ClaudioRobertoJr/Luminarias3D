@@ -1,0 +1,97 @@
+.preset-selector {
+  padding: 20px 0;
+}
+
+.preset-selector h3 {
+  margin: 0 0 10px 0;
+  font-size: 18px;
+  color: #4a9eff;
+}
+
+.preset-description {
+  margin: 0 0 20px 0;
+  color: #b0b0b0;
+  font-size: 14px;
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  max-height: 400px;
+  overflow-y: auto;
+  padding-right: 8px;
+}
+
+.preset-card {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 15px;
+  background: #3a3a3a;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.3s;
+  text-align: left;
+}
+
+.preset-card:hover {
+  background: #424242;
+  border-color: #4a9eff;
+  transform: translateX(4px);
+}
+
+.preset-icon {
+  font-size: 40px;
+  color: #4a9eff;
+  min-width: 50px;
+  text-align: center;
+}
+
+.preset-info {
+  flex: 1;
+}
+
+.preset-info h4 {
+  margin: 0 0 5px 0;
+  font-size: 16px;
+  color: #ffffff;
+}
+
+.preset-info p {
+  margin: 0 0 8px 0;
+  font-size: 13px;
+  color: #b0b0b0;
+  line-height: 1.4;
+}
+
+.preset-specs {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  color: #888;
+}
+
+.preset-specs span {
+  white-space: nowrap;
+}
+
+/* Scrollbar styling */
+.preset-grid::-webkit-scrollbar {
+  width: 6px;
+}
+
+.preset-grid::-webkit-scrollbar-track {
+  background: #2a2a2a;
+  border-radius: 3px;
+}
+
+.preset-grid::-webkit-scrollbar-thumb {
+  background: #4a4a4a;
+  border-radius: 3px;
+}
+
+.preset-grid::-webkit-scrollbar-thumb:hover {
+  background: #5a5a5a;
+}
