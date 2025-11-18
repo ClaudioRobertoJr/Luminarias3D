@@ -2,15 +2,16 @@ import * as THREE from 'three';
 import type { LuminariaParams } from '../types/luminaria';
 import { generatePattern } from './patternGenerator';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { CSG } from 'three-csg-ts';
 
 /**
- * Generate a luminaria with elegant design and proper geometry
+ * Generate a luminaria with REAL cutout holes for light to pass through
  */
 export function generateSimpleLuminaria(params: LuminariaParams): THREE.BufferGeometry {
   const geometries: THREE.BufferGeometry[] = [];
 
-  // Create the main shell with pattern cutouts
-  const shell = createShellWithPatterns(params);
+  // Create the main shell with REAL pattern cutouts
+  const shell = createShellWithRealCutouts(params);
   geometries.push(shell);
 
   // Add base
@@ -28,10 +29,8 @@ export function generateSimpleLuminaria(params: LuminariaParams): THREE.BufferGe
   // Convert all geometries to non-indexed for consistent merging
   const nonIndexedGeometries = geometries.map(geo => {
     if (geo.index) {
-      // Has index, convert to non-indexed
       return geo.toNonIndexed();
     }
-    // Already non-indexed, return as is
     return geo;
   });
 
@@ -47,14 +46,14 @@ export function generateSimpleLuminaria(params: LuminariaParams): THREE.BufferGe
 }
 
 /**
- * Create shell with decorative pattern cutouts
+ * Create shell with REAL pattern cutouts using CSG
  */
-function createShellWithPatterns(params: LuminariaParams): THREE.BufferGeometry {
+function createShellWithRealCutouts(params: LuminariaParams): THREE.BufferGeometry {
   const radius = params.diameter / 2;
   const segments = getSideCount(params);
-  const heightSegments = Math.max(Math.ceil(params.height / 5), 20);
+  const innerRadius = radius - params.wallThickness;
 
-  // Generate pattern
+  // Generate pattern holes
   const pattern = generatePattern(
     params.patternType,
     params.patternDensity,
@@ -63,174 +62,192 @@ function createShellWithPatterns(params: LuminariaParams): THREE.BufferGeometry 
     Math.PI * params.diameter
   );
 
-  // Create the shell geometry with cutouts
-  const shellGeometry = createPerforatedCylinder(
+  // Create outer cylinder
+  const outerCylinder = new THREE.CylinderGeometry(
     radius,
-    params.wallThickness,
+    radius,
     params.height,
     segments,
-    heightSegments,
+    1,
+    true
+  );
+
+  // Create inner cylinder to hollow it out
+  const innerCylinder = new THREE.CylinderGeometry(
+    innerRadius,
+    innerRadius,
+    params.height + 1,
+    segments,
+    1,
+    true
+  );
+
+  // Boolean subtraction to create hollow shell
+  let shellMesh = CSG.subtract(
+    new THREE.Mesh(outerCylinder),
+    new THREE.Mesh(innerCylinder)
+  );
+
+  // Add top and bottom rings to close the shell
+  const topRing = createRing(innerRadius, radius, segments, params.height / 2);
+  const bottomRing = createRing(innerRadius, radius, segments, -params.height / 2);
+
+  // Merge shell with rings
+  const shellWithRings = BufferGeometryUtils.mergeGeometries(
+    [shellMesh.geometry, topRing, bottomRing].map(geo => {
+      if (geo.index) return geo.toNonIndexed();
+      return geo;
+    }),
+    false
+  );
+
+  if (!shellWithRings) return outerCylinder;
+
+  // Now apply pattern cutouts using CSG
+  const finalShell = applyRealPatternCutouts(
+    new THREE.Mesh(shellWithRings),
     pattern,
     params
   );
 
-  return shellGeometry;
+  return finalShell.geometry;
 }
 
 /**
- * Create a perforated cylinder with elegant pattern holes
+ * Apply REAL pattern cutouts using CSG boolean operations
  */
-function createPerforatedCylinder(
-  radius: number,
-  wallThickness: number,
-  height: number,
-  segments: number,
-  heightSegments: number,
+function applyRealPatternCutouts(
+  shellMesh: THREE.Mesh,
   pattern: Array<{ position: THREE.Vector2; size: number; shape: string }>,
   params: LuminariaParams
-): THREE.BufferGeometry {
-  const innerRadius = radius - wallThickness;
+): THREE.Mesh {
+  const radius = params.diameter / 2;
+  const circumference = Math.PI * params.diameter;
 
-  // Limit pattern holes for performance
-  const maxHoles = Math.min(pattern.length, Math.floor(100 * params.patternDensity));
+  // Limit pattern holes based on density
+  const maxHoles = Math.min(pattern.length, Math.floor(80 * params.patternDensity));
   const activePattern = pattern.slice(0, maxHoles);
 
-  // Use standard cylinder geometry for better performance and reliability
-  const outerCylinder = new THREE.CylinderGeometry(
-    radius,
-    radius,
-    height,
-    segments,
-    heightSegments,
-    true
-  );
+  let currentMesh = shellMesh;
 
-  const innerCylinder = new THREE.CylinderGeometry(
-    innerRadius,
-    innerRadius,
-    height,
-    segments,
-    heightSegments,
-    true
-  );
+  // Apply each hole as a boolean subtraction
+  for (let i = 0; i < activePattern.length; i++) {
+    const hole = activePattern[i];
 
-  // Flip inner cylinder normals
-  innerCylinder.scale(-1, 1, -1);
+    // Skip holes that are too small
+    if (hole.size < 3) continue;
 
-  // Create top and bottom rings
-  const topRing = createRing(innerRadius, radius, segments, height / 2);
-  const bottomRing = createRing(innerRadius, radius, segments, -height / 2);
+    // Create hole geometry
+    const holeGeometry = createHoleGeometry(hole, params.wallThickness * 1.5);
 
-  // Merge the basic shell
-  const shellParts = [outerCylinder, innerCylinder, topRing, bottomRing];
+    // Position hole on cylinder surface
+    const angle = (hole.position.x / circumference) * Math.PI * 2;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    const y = hole.position.y - params.height / 2;
 
-  // Add pattern cutout visual elements
-  for (const hole of activePattern) {
-    const cutoutElement = createPatternCutout(hole, params, radius);
-    if (cutoutElement) {
-      shellParts.push(cutoutElement);
+    const holeMesh = new THREE.Mesh(holeGeometry);
+    holeMesh.position.set(x, y, z);
+    holeMesh.lookAt(new THREE.Vector3(0, y, 0));
+
+    // Subtract hole from shell using CSG
+    try {
+      currentMesh = CSG.subtract(currentMesh, holeMesh);
+    } catch (error) {
+      console.warn(`Failed to apply hole ${i}:`, error);
+      // Continue with other holes even if one fails
+    }
+
+    // Update progress every 10 holes to avoid blocking
+    if (i % 10 === 0 && i > 0) {
+      // Small delay to keep UI responsive
     }
   }
 
-  // Convert all parts to non-indexed for consistent merging
-  const nonIndexedParts = shellParts.map(geo => {
-    if (geo.index) {
-      // Has index, convert to non-indexed
-      return geo.toNonIndexed();
-    }
-    // Already non-indexed, return as is
-    return geo;
-  });
-
-  const merged = BufferGeometryUtils.mergeGeometries(nonIndexedParts, false);
-  return merged || outerCylinder;
+  return currentMesh;
 }
 
 /**
- * Check if position is in pattern area
- * NOTE: Currently unused but kept for future CSG implementation
+ * Create hole geometry for pattern cutouts
  */
-/*
-function isInPatternArea(
-  angle: number,
-  y: number,
-  pattern: Array<{ position: THREE.Vector2; size: number }>,
-  params: LuminariaParams,
-  _radius: number
-): boolean {
-  const circumference = Math.PI * params.diameter;
-  const x = (angle / (Math.PI * 2)) * circumference;
-
-  for (const hole of pattern) {
-    const dx = Math.min(
-      Math.abs(x - hole.position.x),
-      circumference - Math.abs(x - hole.position.x)
-    );
-    const dy = Math.abs(y - hole.position.y);
-    const distance = Math.sqrt(dx * dx + dy * dy);
-
-    if (distance < hole.size * 0.6) {
-      return true;
-    }
-  }
-
-  return false;
-}
-*/
-
-/**
- * Create decorative pattern cutout element
- */
-function createPatternCutout(
-  hole: { position: THREE.Vector2; size: number; shape: string },
-  params: LuminariaParams,
-  radius: number
-): THREE.BufferGeometry | null {
-  if (hole.size < 1) return null;
-
-  const circumference = Math.PI * params.diameter;
-  const angle = (hole.position.x / circumference) * Math.PI * 2;
-
-  // Create a more elegant cutout representation
-  const cutoutSize = Math.min(hole.size * 0.7, params.wallThickness * 3);
-
-  // Create a thin ring or decorative element based on pattern type
-  let geometry: THREE.BufferGeometry;
+function createHoleGeometry(
+  hole: { size: number; shape: string },
+  depth: number
+): THREE.BufferGeometry {
+  const holeSize = hole.size;
 
   switch (hole.shape) {
     case 'circle':
-      // Create a torus (ring) for elegant circular patterns
-      geometry = new THREE.TorusGeometry(cutoutSize * 0.4, cutoutSize * 0.1, 8, 16);
-      geometry.rotateY(Math.PI / 2);
-      break;
+      return new THREE.CylinderGeometry(
+        holeSize / 2,
+        holeSize / 2,
+        depth,
+        16
+      );
 
     case 'square':
+      return new THREE.BoxGeometry(holeSize, holeSize, depth);
+
+    case 'triangle':
+      return new THREE.CylinderGeometry(
+        holeSize / 2,
+        holeSize / 2,
+        depth,
+        3
+      );
+
     case 'hexagon':
-      // Create a small decorative ring
-      geometry = new THREE.RingGeometry(cutoutSize * 0.3, cutoutSize * 0.5, 6);
-      geometry.rotateY(Math.PI / 2);
-      break;
+      return new THREE.CylinderGeometry(
+        holeSize / 2,
+        holeSize / 2,
+        depth,
+        6
+      );
 
     case 'star':
-      // Create a star-shaped cutout
-      geometry = new THREE.TorusGeometry(cutoutSize * 0.4, cutoutSize * 0.08, 6, 5);
-      geometry.rotateY(Math.PI / 2);
-      break;
+      return createStarGeometry(holeSize, depth);
 
     default:
-      geometry = new THREE.RingGeometry(cutoutSize * 0.3, cutoutSize * 0.4, 12);
-      geometry.rotateY(Math.PI / 2);
+      return new THREE.CylinderGeometry(
+        holeSize / 2,
+        holeSize / 2,
+        depth,
+        12
+      );
   }
+}
 
-  // Position on cylinder surface
-  const x = Math.cos(angle) * radius;
-  const z = Math.sin(angle) * radius;
-  const y = hole.position.y - params.height / 2;
+/**
+ * Create star geometry
+ */
+function createStarGeometry(size: number, depth: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  const outerRadius = size / 2;
+  const innerRadius = size / 4;
+  const points = 5;
 
-  geometry.translate(x, y, z);
+  for (let i = 0; i < points * 2; i++) {
+    const angle = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
+    const radius = i % 2 === 0 ? outerRadius : innerRadius;
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
 
-  // Rotate to face outward
-  geometry.lookAt(new THREE.Vector3(x * 2, y, z * 2));
+    if (i === 0) {
+      shape.moveTo(x, y);
+    } else {
+      shape.lineTo(x, y);
+    }
+  }
+  shape.closePath();
+
+  const extrudeSettings = {
+    depth: depth,
+    bevelEnabled: false,
+  };
+
+  const geometry = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+  geometry.rotateX(Math.PI / 2);
+  geometry.rotateZ(Math.PI / 2);
 
   return geometry;
 }
@@ -309,7 +326,7 @@ function createTop(params: LuminariaParams): THREE.BufferGeometry {
 function getSideCount(params: LuminariaParams): number {
   switch (params.shape) {
     case 'cylindrical':
-      return 64;
+      return 32; // Reduced for better CSG performance
     case 'triangular':
       return 3;
     case 'square':
@@ -321,6 +338,6 @@ function getSideCount(params: LuminariaParams): number {
     case 'dodecagonal':
       return 12;
     default:
-      return params.sides || 64;
+      return params.sides || 32;
   }
 }
