@@ -25,19 +25,21 @@ export function generateSimpleLuminaria(params: LuminariaParams): THREE.BufferGe
     geometries.push(top);
   }
 
-  // Ensure all geometries have indices before merging
-  const indexedGeometries = geometries.map(geo => {
-    if (!geo.index) {
+  // Convert all geometries to non-indexed for consistent merging
+  const nonIndexedGeometries = geometries.map(geo => {
+    if (geo.index) {
+      // Has index, convert to non-indexed
       return geo.toNonIndexed();
     }
+    // Already non-indexed, return as is
     return geo;
   });
 
   // Merge all geometries
-  const merged = BufferGeometryUtils.mergeGeometries(indexedGeometries, false);
+  const merged = BufferGeometryUtils.mergeGeometries(nonIndexedGeometries, false);
 
   if (!merged) {
-    return indexedGeometries[0] || new THREE.BufferGeometry();
+    return nonIndexedGeometries[0] || new THREE.BufferGeometry();
   }
 
   merged.computeVertexNormals();
@@ -130,15 +132,17 @@ function createPerforatedCylinder(
     }
   }
 
-  // Ensure all have indices
-  const indexedParts = shellParts.map(geo => {
-    if (!geo.index) {
+  // Convert all parts to non-indexed for consistent merging
+  const nonIndexedParts = shellParts.map(geo => {
+    if (geo.index) {
+      // Has index, convert to non-indexed
       return geo.toNonIndexed();
     }
+    // Already non-indexed, return as is
     return geo;
   });
 
-  const merged = BufferGeometryUtils.mergeGeometries(indexedParts, false);
+  const merged = BufferGeometryUtils.mergeGeometries(nonIndexedParts, false);
   return merged || outerCylinder;
 }
 
